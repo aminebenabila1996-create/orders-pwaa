@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>متابعة الطلبات والتوصيل</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>body{font-family:Tahoma,"Segoe UI",Arial,sans-serif}</style>
+</head>
+<body class="bg-slate-100 text-slate-800">
+<div class="max-w-6xl mx-auto p-3 sm:p-5 space-y-4">
+
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h1 class="text-xl font-bold">📦 متابعة الطلبات والتوصيل — منتجات تنظيم منزلي</h1>
+    <!-- نسخ احتياطي JSON -->
+    <div class="flex gap-2 text-sm">
+      <button type="button" onclick="exportJSON()" class="bg-slate-700 text-white rounded px-3 py-2">⬇ تصدير JSON</button>
+      <button type="button" onclick="$('imp').click()" class="bg-slate-200 rounded px-3 py-2">⬆ استيراد JSON</button>
+      <input id="imp" type="file" accept=".json,application/json" class="hidden" onchange="importJSON(event)">
+    </div>
+  </div>
+
+  <!-- بطاقات الملخص -->
+  <div id="stats" class="grid grid-cols-2 md:grid-cols-5 gap-2"></div>
+
+  <!-- نموذج إضافة طلب -->
+  <section class="bg-white rounded-xl shadow p-4">
+    <h2 class="font-bold mb-3">➕ طلب جديد</h2>
+    <form id="f" class="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm" onsubmit="addOrder(event)">
+      <input id="name" required placeholder="الاسم" class="border rounded p-2">
+      <input id="phone" required placeholder="الهاتف" inputmode="tel" class="border rounded p-2">
+      <select id="wilaya" required class="border rounded p-2" onchange="autoDelivery()"></select>
+      <input id="commune" required list="communes" autocomplete="off" placeholder="البلدية" class="border rounded p-2">
+      <select id="place" class="border rounded p-2" onchange="autoDelivery()">
+        <option value="home">منزل</option><option value="office">مكتب</option>
+      </select>
+      <input id="product" required list="products" autocomplete="off" placeholder="اسم المنتج" class="border rounded p-2">
+      <input id="qty" type="number" min="1" value="1" required placeholder="الكمية" class="border rounded p-2">
+      <input id="unit" type="number" min="0" required placeholder="سعر الوحدة بالدينار" class="border rounded p-2">
+      <!-- bdi يعزل "DZD" كي لا ينقلب ترتيب النص في RTL -->
+      <label class="col-span-2 flex flex-wrap items-center gap-2">
+        <span>سعر التوصيل <bdi dir="ltr">(DZD)</bdi> :</span>
+        <input id="delivery" type="number" min="0" value="0" class="border rounded p-2 w-32">
+        <span class="text-xs text-slate-500">تلقائي، قابل للتعديل</span></label>
+      <div class="col-span-2 flex items-center justify-between">
+        <b>الإجمالي: <bdi dir="ltr"><span id="liveTotal">0</span> DZD</bdi></b>
+        <button class="bg-emerald-600 text-white rounded px-5 py-2">حفظ الطلب</button>
+      </div>
+      <datalist id="communes"></datalist><datalist id="products"></datalist>
+    </form>
+  </section>
+
+  <!-- الجدول -->
+  <section class="bg-white rounded-xl shadow p-4">
+    <div class="flex flex-wrap gap-2 mb-3 text-sm">
+      <input id="q" oninput="render()" placeholder="🔍 بحث (اسم، هاتف، ولاية، منتج)" class="border rounded p-2 flex-1 min-w-[200px]">
+      <select id="fs" onchange="render()" class="border rounded p-2">
+        <option value="">كل الحالات</option>
+      </select>
+    </div>
+    <!-- جدول للشاشات الكبيرة -->
+    <div class="hidden md:block overflow-x-auto">
+      <table class="w-full text-sm text-right whitespace-nowrap">
+        <thead class="bg-slate-50"><tr>
+          <th class="p-2">#</th><th class="px-2">العميل</th><th class="px-2">الولاية / البلدية</th><th class="px-2">المكان</th><th class="px-2">المنتج</th>
+          <th class="px-2">المنتجات</th><th class="px-2">التوصيل</th><th class="px-2">الإجمالي</th><th class="px-2">الحالة</th><th class="px-2">إجراءات</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <!-- بطاقات للجوال -->
+    <div id="cards" class="md:hidden space-y-3"></div>
+    <p id="empty" class="text-center text-slate-400 py-6 hidden">لا توجد طلبات</p>
+  </section>
+
+  <!-- جدول التسعير -->
+  <details class="bg-white rounded-xl shadow p-4">
+    <summary class="font-bold cursor-pointer">🚚 جدول تسعير التوصيل حسب الولاية (قابل للتعديل — يُحفظ تلقائياً)</summary>
+    <p class="text-xs text-slate-500 my-2">الأسعار الافتراضية تقديرية، عدّلها حسب شركة التوصيل لديك.</p>
+    <div class="overflow-x-auto max-h-96 overflow-y-auto">
+      <table class="w-full text-sm text-right">
+        <thead class="bg-slate-50 sticky top-0"><tr><th class="p-2">الولاية</th><th>منزل</th><th>مكتب</th></tr></thead>
+        <tbody id="priceRows"></tbody>
+      </table>
+    </div>
+  </details>
+</div>
+
+<!-- بطاقة تفاصيل الطلب -->
+<div id="modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4" onclick="if(event.target===this)closeModal()">
+  <div id="card" class="bg-white rounded-xl p-5 w-full max-w-md space-y-1 text-sm"></div>
+</div>
+
+<script>
+// ===== بيانات ثابتة =====
+const W = ["أدرار","الشلف","الأغواط","أم البواقي","باتنة","بجاية","بسكرة","بشار","البليدة","البويرة","تمنراست","تبسة","تلمسان","تيارت","تيزي وزو","الجزائر","الجلفة","جيجل","سطيف","سعيدة","سكيكدة","سيدي بلعباس","عنابة","قالمة","قسنطينة","المدية","مستغانم","المسيلة","معسكر","ورقلة","وهران","البيض","إليزي","برج بوعريريج","بومرداس","الطارف","تندوف","تيسمسيلت","الوادي","خنشلة","سوق أهراس","تيبازة","ميلة","عين الدفلى","النعامة","عين تموشنت","غرداية","غليزان","تيميمون","برج باجي مختار","أولاد جلال","بني عباس","عين صالح","عين قزام","تقرت","جانت","المغير","المنيعة"];
+const ST = {pending:"قيد التأكيد", shipped:"تم الشحن", delivered:"مسلّم", returned:"مرتجع"};
+const STC = {pending:"bg-amber-100 text-amber-800", shipped:"bg-blue-100 text-blue-800", delivered:"bg-emerald-100 text-emerald-800", returned:"bg-red-100 text-red-800"};
+const PL = {home:"منزل", office:"مكتب"};
+
+// أسعار افتراضية تقديرية بحسب المنطقة
+const north = ["الجزائر","البليدة","بومرداس","تيبازة","وهران","قسنطينة","سطيف","عنابة","تيزي وزو","بجاية","الشلف","المدية","البويرة","برج بوعريريج","سكيكدة","جيجل","ميلة","مستغانم","تلمسان","سيدي بلعباس","عين تموشنت","غليزان","معسكر","عين الدفلى","قالمة","الطارف","سوق أهراس","أم البواقي","باتنة","تيسمسيلت"];
+const farSouth = ["أدرار","تمنراست","إليزي","تندوف","تيميمون","برج باجي مختار","بني عباس","عين صالح","عين قزام","جانت","بشار"];
+function defPrice(w){
+  if (north.includes(w)) return {home:600, office:400};
+  if (farSouth.includes(w)) return {home:1500, office:1100};
+  return {home:900, office:600};
+}
+
+// ===== التخزين =====
+const load = (k,d)=>{ try{ return JSON.parse(localStorage.getItem(k)) ?? d }catch{ return d } };
+const save = (k,v)=>localStorage.setItem(k, JSON.stringify(v));
+let orders = load("orders_v1", []);
+let prices = load("prices_v1", null);
+if(!prices){ prices = {}; W.forEach(w=>prices[w]=defPrice(w)); save("prices_v1", prices); }
+
+const $ = id=>document.getElementById(id);
+const esc = s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = n=>Number(n||0).toLocaleString("en-US");
+const m = n=>`<bdi dir="ltr">${fmt(n)} DZD</bdi>`;   // مبلغ معزول الاتجاه لعرض سليم في RTL
+const total = o=>o.qty*o.unit + o.delivery;
+
+// ===== تهيئة =====
+$("wilaya").innerHTML = '<option value="">الولاية</option>' + W.map((w,i)=>`<option value="${w}">${i+1} - ${w}</option>`).join("");
+$("fs").innerHTML += Object.entries(ST).map(([k,v])=>`<option value="${k}">${v}</option>`).join("");
+
+// ===== التوصيل التلقائي =====
+function autoDelivery(){
+  const w=$("wilaya").value, p=$("place").value;
+  if(w) $("delivery").value = prices[w][p];
+  liveTotal();
+}
+function liveTotal(){ $("liveTotal").textContent = fmt($("qty").value*$("unit").value + +$("delivery").value); }
+["qty","unit","delivery"].forEach(i=>$(i).addEventListener("input", liveTotal));
+
+// ===== إضافة طلب =====
+function addOrder(e){
+  e.preventDefault();
+  orders.unshift({
+    id: Date.now(), name:$("name").value.trim(), phone:$("phone").value.trim(),
+    wilaya:$("wilaya").value, commune:$("commune").value.trim(), place:$("place").value,
+    product:$("product").value.trim(), qty:+$("qty").value, unit:+$("unit").value,
+    delivery:+$("delivery").value||0, status:"pending", date:new Date().toLocaleDateString("ar-DZ")
+  });
+  save("orders_v1", orders);
+  $("f").reset(); $("qty").value=1; $("delivery").value=0; liveTotal(); render();
+}
+
+// ===== الإجراءات =====
+function setStatus(id, s){ orders.find(o=>o.id===id).status=s; save("orders_v1",orders); render(); }
+function del(id){ if(confirm("حذف الطلب؟")){ orders=orders.filter(o=>o.id!==id); save("orders_v1",orders); render(); } }
+
+function waText(o){
+  return `📦 طلب جديد
+الاسم: ${o.name}
+الهاتف: ${o.phone}
+الولاية: ${o.wilaya}
+البلدية: ${o.commune}
+مكان التوصيل: ${PL[o.place]}
+المنتج: ${o.product} × ${o.qty}
+سعر المنتجات: ${fmt(o.qty*o.unit)} DZD
+سعر التوصيل: ${fmt(o.delivery)} DZD
+الإجمالي: ${fmt(total(o))} DZD`;
+}
+function copyWA(id){
+  const t = waText(orders.find(o=>o.id===id));
+  const done=()=>alert("تم النسخ ✅");
+  if(navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(t).then(done);
+  else { const a=document.createElement("textarea"); a.value=t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); done(); }
+}
+
+// ===== بطاقة التفاصيل =====
+function showCard(id){
+  const o = orders.find(x=>x.id===id);
+  const r=(k,v)=>`<div class="flex justify-between border-b py-1"><span class="text-slate-500">${k}</span><b>${v}</b></div>`;
+  $("card").innerHTML = `<h3 class="font-bold text-base mb-2">تفاصيل الطلب</h3>`
+    + r("الاسم",esc(o.name)) + r("الهاتف",esc(o.phone)) + r("الولاية",o.wilaya) + r("البلدية",esc(o.commune))
+    + r("مكان التوصيل",PL[o.place]) + r("المنتج",esc(o.product)+" × "+o.qty) + r("سعر الوحدة",m(o.unit))
+    + r("سعر المنتجات",m(o.qty*o.unit)) + r("سعر التوصيل",m(o.delivery))
+    + `<div class="flex justify-between text-base pt-2"><span>الإجمالي</span><b class="text-emerald-700">${m(total(o))}</b></div>`
+    + `<div class="flex gap-2 pt-3"><button onclick="copyWA(${o.id})" class="flex-1 bg-green-600 text-white rounded p-2">نسخ للواتساب</button>
+       <button onclick="closeModal()" class="flex-1 bg-slate-200 rounded p-2">إغلاق</button></div>`;
+  $("modal").classList.remove("hidden"); $("modal").classList.add("flex");
+}
+function closeModal(){ $("modal").classList.add("hidden"); $("modal").classList.remove("flex"); }
+
+// ===== العرض =====
+const statusSel=o=>`<select onchange="setStatus(${o.id},this.value)" class="rounded p-1 text-xs ${STC[o.status]}">
+  ${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${k===o.status?"selected":""}>${v}</option>`).join("")}</select>`;
+
+function render(){
+  const q=$("q").value.trim().toLowerCase(), fs=$("fs").value;
+  const list = orders.filter(o=>(!fs||o.status===fs) &&
+    (!q || [o.name,o.phone,o.wilaya,o.commune,o.product].join(" ").toLowerCase().includes(q)));
+
+  // جدول (شاشات كبيرة) — أعمدة بتباعد واضح وتمرير أفقي
+  $("rows").innerHTML = list.map((o,i)=>`
+    <tr class="border-t hover:bg-slate-50 align-middle">
+      <td class="p-2">${i+1}</td>
+      <td class="px-2"><b>${esc(o.name)}</b><div class="text-xs text-slate-500" dir="ltr">${esc(o.phone)}</div></td>
+      <td class="px-2">${o.wilaya}<div class="text-xs text-slate-500">${esc(o.commune)}</div></td>
+      <td class="px-2">${PL[o.place]}</td>
+      <td class="px-2">${esc(o.product)} × ${o.qty}</td>
+      <td class="px-2">${m(o.qty*o.unit)}</td><td class="px-2">${m(o.delivery)}</td><td class="px-2"><b>${m(total(o))}</b></td>
+      <td class="px-2">${statusSel(o)}</td>
+      <td class="px-2 space-x-reverse space-x-1">
+        <button onclick="showCard(${o.id})" class="px-2 py-1 bg-slate-100 rounded">تفاصيل</button>
+        <button onclick="copyWA(${o.id})" class="px-2 py-1 bg-green-600 text-white rounded">نسخ للواتساب</button>
+        <button onclick="del(${o.id})" class="px-2 py-1 bg-red-100 text-red-700 rounded">حذف</button></td>
+    </tr>`).join("");
+
+  // بطاقات (جوال)
+  $("cards").innerHTML = list.map(o=>`
+    <div class="border rounded-xl p-3 space-y-2 text-sm">
+      <div class="flex justify-between items-start gap-2">
+        <div><b>${esc(o.name)}</b><div class="text-xs text-slate-500" dir="ltr">${esc(o.phone)}</div></div>${statusSel(o)}
+      </div>
+      <div class="text-slate-600">${o.wilaya} - ${esc(o.commune)} • ${PL[o.place]}</div>
+      <div>${esc(o.product)} × ${o.qty}</div>
+      <div class="grid grid-cols-3 gap-1 text-center text-xs">
+        <div class="bg-slate-50 rounded p-1">المنتجات<br><b>${m(o.qty*o.unit)}</b></div>
+        <div class="bg-slate-50 rounded p-1">التوصيل<br><b>${m(o.delivery)}</b></div>
+        <div class="bg-emerald-50 rounded p-1">الإجمالي<br><b>${m(total(o))}</b></div>
+      </div>
+      <button onclick="copyWA(${o.id})" class="w-full bg-green-600 text-white rounded p-2">نسخ للواتساب</button>
+      <div class="flex gap-2">
+        <button onclick="showCard(${o.id})" class="flex-1 bg-slate-100 rounded p-2">تفاصيل</button>
+        <button onclick="del(${o.id})" class="flex-1 bg-red-100 text-red-700 rounded p-2">حذف</button>
+      </div>
+    </div>`).join("");
+  $("empty").classList.toggle("hidden", list.length>0);
+
+  // اقتراحات البلدية والمنتج من الطلبات السابقة
+  const opts=a=>[...new Set(a)].map(v=>`<option value="${esc(v)}">`).join("");
+  $("communes").innerHTML = opts(orders.map(o=>o.commune));
+  $("products").innerHTML = opts(orders.map(o=>o.product));
+
+  // الملخص (على كل الطلبات)
+  const cnt=s=>orders.filter(o=>o.status===s).length;
+  const card=(t,v,c="")=>`<div class="bg-white rounded-xl shadow p-3"><div class="text-xs text-slate-500">${t}</div><div class="text-lg font-bold ${c}">${v}</div></div>`;
+  $("stats").innerHTML = card("عدد الطلبات",orders.length)
+    + card("المسلّم",cnt("delivered"),"text-emerald-600") + card("المرتجع",cnt("returned"),"text-red-600")
+    + card("مجموع المنتجات",m(orders.reduce((s,o)=>s+o.qty*o.unit,0)))
+    + card("مجموع التوصيل",m(orders.reduce((s,o)=>s+o.delivery,0)));
+}
+
+// ===== جدول الأسعار =====
+function renderPrices(){
+  $("priceRows").innerHTML = W.map(w=>`
+    <tr class="border-t"><td class="p-2">${w}</td>
+    ${["home","office"].map(p=>`<td><input type="number" min="0" value="${prices[w][p]}" data-w="${w}" data-p="${p}" class="border rounded p-1 w-24"></td>`).join("")}</tr>`).join("");
+}
+$("priceRows").addEventListener("input", e=>{
+  const {w,p}=e.target.dataset; if(!w) return;
+  prices[w][p]=+e.target.value||0; save("prices_v1",prices);   // حفظ تلقائي
+  if($("wilaya").value===w) autoDelivery();
+});
+
+// ===== نسخ احتياطي JSON =====
+function exportJSON(){
+  const blob=new Blob([JSON.stringify({orders,prices},null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="orders-backup-"+new Date().toISOString().slice(0,10)+".json";
+  a.click(); URL.revokeObjectURL(a.href);
+}
+function importJSON(e){
+  const file=e.target.files[0]; if(!file) return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    try{
+      const d=JSON.parse(rd.result);
+      if(!Array.isArray(d.orders)) throw 0;
+      if(!confirm("سيتم استبدال البيانات الحالية بالنسخة المستوردة. متابعة؟")) return;
+      orders=d.orders.filter(o=>o&&o.id&&o.name);
+      // دمج الأسعار المستوردة مع الافتراضية لضمان وجود كل الولايات
+      prices={}; W.forEach(w=>prices[w]={...defPrice(w),...((d.prices||{})[w]||{})});
+      save("orders_v1",orders); save("prices_v1",prices);
+      renderPrices(); autoDelivery(); render();
+      alert("تم الاستيراد ✅");
+    }catch{ alert("ملف غير صالح ❌"); }
+    e.target.value="";
+  };
+  rd.readAsText(file);
+}
+
+renderPrices();
+render();
+</script>
+</body>
+</html>
